@@ -45,15 +45,21 @@ jobs:
           path: builder
           token: ${{ secrets.BUILDER_ACCESS_TOKEN }}
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          # Wersja z pola packageManager buildera, nie z repo strony.
+          package_json_file: builder/package.json
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: builder/package-lock.json
+          cache: pnpm
+          cache-dependency-path: builder/pnpm-lock.yaml
 
       - name: Install dependencies
-        run: cd builder && npm ci
+        run: cd builder && pnpm install --frozen-lockfile --config.enableGlobalVirtualStore=false
 
       - name: Prepare content dir
         run: |
@@ -143,7 +149,7 @@ jobs:
         # `process.cwd()`, więc cwd musi zostać w korzeniu buildera. Zamiana
         # tego na `cd builder/deploy/pages` da build bez treści.
         # Reguła i uzasadnienie: `deploy/CLAUDE.md`.
-        run: cd builder && npx next build deploy/pages --webpack
+        run: cd builder && pnpm exec next build deploy/pages --webpack
         env:
           # Czytane przez src/app/(site)/[[...slug]]/page.tsx — bez tego trasa
           # dotyka searchParams i wywraca output: export.
