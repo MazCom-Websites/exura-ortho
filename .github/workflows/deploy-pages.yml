@@ -14,6 +14,7 @@ on:
       - 'config/rsvp-guests--*'
       - 'config/guestbook--*'
       - 'config/seating--*'
+      - 'config/invitations--*'
       - 'config/audit-log*'
       - 'content/audit-log*'
   workflow_dispatch:
@@ -32,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment_1.outputs.page_url || steps.deployment_2.outputs.page_url || steps.deployment_3.outputs.page_url }}
     steps:
       - name: Checkout content
         uses: actions/checkout@v4
@@ -90,6 +91,15 @@ jobs:
           if [ -d "${{ github.workspace }}/images" ]; then
             mkdir -p builder/public/images
             cp -r ${{ github.workspace }}/images/. builder/public/images/
+          fi
+
+      - name: Copy viz demos
+        # Dema portfolio (/viz/*.html) ma tylko repo mazcode. Reszta najemców
+        # nie ma tego katalogu i krok nic u nich nie robi.
+        run: |
+          if [ -d "${{ github.workspace }}/viz" ]; then
+            mkdir -p builder/public/viz
+            cp -r ${{ github.workspace }}/viz/. builder/public/viz/
           fi
 
       - name: Stage public assets
@@ -158,6 +168,15 @@ jobs:
           # image srcs (/images/*); without it images 404 on a github.io subpath deploy.
           NEXT_PUBLIC_PAGES_BASE_PATH: ${{ vars.PAGES_BASE_PATH }}
 
+      - name: Scan artifact for guest data
+        # Ostatnia bariera przed publikacją: repozytorium i strona są PUBLICZNE,
+        # a noindex niczego nie chroni. Skan patrzy na GOTOWY artefakt, nie na
+        # źródła — dokument gości albo sekret builda w out/ wywala job (exit 1)
+        # PRZED uploadem. Raport podaje ścieżkę i regułę, nigdy treść.
+        run: cd builder && node scripts/ci/scan-out-artifact.mjs deploy/pages/out
+        env:
+          SITE_BUILD_TOKEN: ${{ secrets.SITE_BUILD_TOKEN }}
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
@@ -168,6 +187,29 @@ jobs:
           # KATALOGU APLIKACJI, nie wobec cwd — stąd zagnieżdżona ścieżka.
           path: builder/deploy/pages/out
 
+      # deploy-pages potrafi nie zobaczyć paczki wysłanej sekundę wcześniej
+      # („No artifacts named github-pages"), mimo że paczka istnieje. Dwie
+      # pierwsze próby wolno oblać; o wyniku decyduje trzecia.
       - name: Deploy to GitHub Pages
-        id: deployment
+        id: deployment_1
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait before retry
+        if: steps.deployment_1.outcome == 'failure'
+        run: sleep 30
+
+      - name: Deploy to GitHub Pages (retry 1)
+        id: deployment_2
+        if: steps.deployment_1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait before last retry
+        if: steps.deployment_1.outcome == 'failure' && steps.deployment_2.outcome == 'failure'
+        run: sleep 90
+
+      - name: Deploy to GitHub Pages (retry 2)
+        id: deployment_3
+        if: steps.deployment_1.outcome == 'failure' && steps.deployment_2.outcome == 'failure'
         uses: actions/deploy-pages@v4
